@@ -108,6 +108,9 @@ export type Run = {
 /** `{ [conversationId]: Run }` of the children `subagent start` made, on conversation 1. */
 export const RunsDoc = docRef<Record<string, Run>>('subagents.runs')
 
+/** `{ [closed-chapter conversationId]: its continuation }` of the conversations Continue carried over, on conversation 1. */
+export const ContinuedDoc = docRef<Record<string, ConversationId>>('subagents.continued')
+
 /** `{ [name]: conversationId }` of the standing agents, on conversation 1. */
 export const StandingDoc = docRef<Record<string, ConversationId>>('ultimate.standing-agents')
 

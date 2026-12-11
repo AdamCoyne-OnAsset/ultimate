@@ -42,11 +42,12 @@ its fold state in `ext.conversations.closedSections` (or `openedSections` for th
   branch that landed it, else the root at its landing note. Five show; `+N more` unfolds the rest (`landedAll`).
 - The `sidebar.top` slot: background work optional extensions contribute, such as automations' **Scheduled**.
 - **In flight · N** (`InFlight`): every open branch of every tree, newest input first. A branch is open until it is
-  concluded or landed after its latest input. Each row shows its title, feature tag, state and age. A branch with a
-  worktree also shows `N commits` not yet on its target and `+ N edits`, each opening Review (workspaces' `progress`,
-  read again only when an agent commits, a worktree changes or a run starts or ends, never on a timer). A coordinator
-  working its epic itself shows `E1 · <title>` first (`EpicLine`); its subagents follow at any depth (`ChildRow`:
-  mark, plan chip, role, `#id`, state).
+  concluded or landed after its latest input. A conversation Continue carried over from a closed chapter (subagents'
+  `subagents.continued` index) counts as one too, with its own branches, though no root's branches reach it. Each row
+  shows its title, feature tag, state and age. A branch with a worktree also shows `N commits` not yet on its target
+  and `+ N edits`, each opening Review (workspaces' `progress`, read again only when an agent commits, a worktree
+  changes or a run starts or ends, never on a timer). A coordinator working its epic itself shows `E1 · <title>` first
+  (`EpicLine`); its subagents follow at any depth (`ChildRow`: mark, plan chip, role, `#id`, state).
 - **Earlier · N**, then **Concluded · N**, both collapsed: landed branches and older conversations, nested under their
   source (`branchOf`) with one indent per depth. Concluded starts with 50 families, adds older families 50 at a time
   and keeps the full count in the heading. Isolated rows carry a `#<id>` badge.

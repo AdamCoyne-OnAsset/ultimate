@@ -33,6 +33,7 @@ import {
   formatAgo,
   notify,
   plural,
+  ROOT,
   useConversationSummary,
   useDocOf,
   useStore,
@@ -50,11 +51,13 @@ import {
 } from '../conversations/ui.solid.tsx'
 import { conversationState, stateTone, stateWord, waitingOnUser } from '../messages/ui.solid.tsx'
 import { StartedDoc } from '../messages/refs.ts'
+import { ContinuedDoc } from '../subagents/refs.ts'
 import { talkToUltimate } from '../subagents/ui.solid.tsx'
 import { PendingAction } from '../workspaces/refs.ts'
 import { Landed, useLandings } from './landed.solid.tsx'
 import { LanderState } from './lander.solid.tsx'
 import { RowEnd, UnderRow, UnderUltimate } from './points.web.ts'
+import { openFlights } from './listed.web.ts'
 import { Project } from './project.solid.tsx'
 import { InFlight, inFlight, MemoryRow, StandingFlights } from './root.solid.tsx'
 import { ChildRow, Row, RowMenu } from './rows.solid.tsx'
@@ -104,24 +107,15 @@ function Tree() {
     }
     return result
   })
+  const continuedDoc = useDocOf(() => ROOT, ContinuedDoc)
+  const continued = createMemo(() => {
+    const ids = new Set(listed().map((c) => c.id))
+    return Object.values(continuedDoc() ?? {}).filter((id) => ids.has(id))
+  })
   const flights = createMemo(() => {
-    const open = new Set<ConversationId>()
-    const visit = (parent: ConversationId) => {
-      for (const id of branches().get(parent) ?? []) {
-        if (data.hidden().has(id)) continue
-        if (
-          inFlight(
-            data.byConversation(id),
-            data.index(),
-            data.underway(id) !== undefined,
-            landings(),
-          )
-        )
-          open.add(id)
-        visit(id)
-      }
-    }
-    for (const id of rootIds()) visit(id)
+    const open = openFlights(rootIds(), continued(), branches(), data.hidden(), (id) =>
+      inFlight(data.byConversation(id), data.index(), data.underway(id) !== undefined, landings()),
+    )
     return data
       .topLevel()
       .filter((c) => open.has(c.id))
