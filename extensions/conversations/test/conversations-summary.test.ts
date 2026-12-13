@@ -92,6 +92,27 @@ it('logs each accepted title change once, but not a manual rename to the generat
   expect(await fixture.titleChanges()).toEqual(changes)
 })
 
+// Branches named for a ticket ("I0-2033 …") lost the key when the summary model retitled them; they were renamed by hand.
+it('keeps a leading ticket key when the summary model retitles', async () => {
+  const fixture = await launch()
+  fixture.generated.mockResolvedValue({
+    activity: 'Looked into the records.',
+    title: 'I0-2033 Flex records lost their OemId',
+    summary: 'Looked into the records.',
+  })
+  await fixture.exchange()
+  fixture.generated.mockResolvedValue({
+    activity: 'Found the cause.',
+    title: 'Find why Flex records lost OemId (I0-2033)',
+    summary: 'Found the cause.',
+  })
+  for (let count = 2; count <= 4; count++) await fixture.exchange()
+  expect((await fixture.titleChanges()).map((entry) => entry.data.title)).toEqual([
+    'I0-2033 Find why Flex records lost OemId',
+    'I0-2033 Flex records lost their OemId',
+  ])
+})
+
 it('keeps an explicit API title even when it equals the first input', async () => {
   const fixture = await launch()
   const text = 'This preexisting title equals the prompt.'

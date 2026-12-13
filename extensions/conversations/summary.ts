@@ -247,6 +247,18 @@ export function normalizeFeature(value: string) {
   return normalized || undefined
 }
 
+const TICKET_KEY = /^[A-Z][A-Z0-9]+-\d{2,}\b/
+
+export function keepTicketKey(previous: string | undefined, title: string) {
+  const key = previous === undefined ? undefined : TICKET_KEY.exec(previous)?.[0]
+  if (!key || title.startsWith(key)) return title
+  const rest = title
+    .replaceAll(key, '')
+    .replace(/\(\s*\)|\[\s*\]/g, '')
+    .replace(/\s+/g, ' ')
+  return `${key} ${rest.replace(/^[\s:–—-]+/, '').trim()}`.slice(0, 80).trim()
+}
+
 export async function generateSummary(
   models: Models,
   input: string,
@@ -716,13 +728,14 @@ export function summaryBehavior(host: SummaryHost, generate = generateSummary) {
               })
             const metadata = await tx.doc(host.metadata, runtime.conversationId)
             if (metadata.title === undefined || metadata.title === state.generatedTitle) {
-              if (metadata.title !== result.title) {
-                metadata.title = result.title
+              const title = keepTicketKey(metadata.title, result.title)
+              if (metadata.title !== title) {
+                metadata.title = title
                 await tx.appendEntry(TitleChanged, runtime.conversationId, {
-                  data: { title: result.title, ...modelOf(response, model), at: now },
+                  data: { title, ...modelOf(response, model), at: now },
                 })
               }
-              state.generatedTitle = result.title
+              state.generatedTitle = title
             }
           }
           return terminal
