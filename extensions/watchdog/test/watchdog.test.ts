@@ -28,7 +28,7 @@ import {
   ROOT_CONVERSATION_ID,
 } from '@earendil-works/pi-durable'
 import { afterEach, expect, it } from 'vitest'
-import watchdog, { diagnose, RETRY_DELAYS_MS, WAKE_POLL_MS } from '../server.ts'
+import watchdog, { diagnose, docs, RETRY_DELAYS_MS, WAKE_POLL_MS } from '../server.ts'
 import { createWake, SETTLE_MS, TICK_MS } from '../wake.ts'
 import { LEFT_OUT, REFUSAL_HINT } from '../refusal.ts'
 import { WatchdogApi } from '../api.ts'
@@ -986,6 +986,42 @@ it('reports a broken login at once, with a hint to log in again and no retry', a
   const inputs = (await f.host.scanSubmissions({ conversationId: branch }, 100, undefined, context))
     .items
   expect(inputs.some((input) => input.requestId?.startsWith('watchdog-retry:'))).toBe(false)
+})
+
+// 12-11: a used-up plan allowance looked like a short rate limit, so every run on that model was paused and
+// retried for nothing, and finding the stopped conversations was left to the user.
+it('stops runs that hit a usage limit without retrying, and lists them all on one card', async () => {
+  const used =
+    'Claude Code usage limit reached: quota exceeded until 2026-12-15T08:00:00.000Z (seven_day_overage_included, out_of_credits)'
+  const f = await fixture((transcript) =>
+    inputText(transcript) === 'fail' ? error(used) : fauxAssistantMessage('ok'),
+  )
+  const first = await f.conversation('I0-1 Fix the build')
+  const second = await f.conversation('I0-2 Check the logs')
+  await (await f.submit(first, 'fail')).wait(context)
+  await (await f.submit(second, 'fail')).wait(context)
+  const limits = async () =>
+    (await f.harness.snapshot(docs[0], ROOT_CONVERSATION_ID, context))?.limits ?? {}
+  await until(async () => Object.values(await limits())[0]?.conversations.length === 2)
+  await until(async () => (await f.entries(f.ultimate, 'watchdog.usage-limit')).length === 1)
+  expect(Object.values(await limits())).toEqual([
+    expect.objectContaining({
+      provider: 'faux',
+      until: Date.parse('2026-12-15T08:00:00Z'),
+      conversations: [
+        { id: first, title: 'I0-1 Fix the build' },
+        { id: second, title: 'I0-2 Check the logs' },
+      ],
+    }),
+  ])
+  await f.reopen()
+  await f.harness.waitForIdle(context)
+  expect(await f.entries(f.ultimate, 'watchdog.usage-limit')).toHaveLength(1)
+  expect(await f.entries()).toEqual([])
+  expect(await f.tasks()).toEqual([])
+  const failed = await eventHost(() => f.harness, 'test').eventLog.recent({ events: [RunFailed] })
+  expect(failed).toHaveLength(1)
+  expect(diagnose(used)).toMatchObject({ temporary: false })
 })
 
 it('leaves a refused message out of later requests, so the next unrelated turn is answered', async () => {

@@ -21,7 +21,7 @@ import {
   ROOT_CONVERSATION_ID,
 } from '@earendil-works/pi-durable'
 import type { ExtensionHost } from '../../server/extensions.ts'
-import { rateLimited } from '../../lib/rate-limit.ts'
+import { rateLimited, usageLimit } from '../../lib/rate-limit.ts'
 import { expiredCredential } from '../../lib/expired-credential.ts'
 import { Messages } from '../messages/api.ts'
 import type { Message } from '../messages/api.ts'
@@ -29,8 +29,14 @@ import { ChildFailures, Standing } from '../subagents/api.ts'
 import { RunFailed } from '../inbox/api.ts'
 import { WatchdogApi } from './api.ts'
 import type { ReportedFailure } from './api.ts'
-import type { Failure } from './refs.ts'
-import { FailureEntry, LeftOutEntry, StandingFailureEntry } from './entries.shared.ts'
+import { UsageLimitsDoc } from './refs.ts'
+import type { Failure, UsageLimit } from './refs.ts'
+import {
+  FailureEntry,
+  LeftOutEntry,
+  StandingFailureEntry,
+  UsageLimitEntry,
+} from './entries.shared.ts'
 import { isRefusal, leaveOutSinceLastAnswer, REFUSAL_HINT } from './refusal.ts'
 import { checkpointEvery } from '../../shared/checkpoint.ts'
 import { createWake } from './wake.ts'
@@ -66,6 +72,18 @@ const Receipts = defineDoc<ReceiptsDocState>({
   checkpointWhen: checkpointEvery(100),
   initial: () => ({ tasks: {} }),
 })
+const UsageLimits = defineDoc<{ limits: Record<string, UsageLimit> }>({
+  kind: UsageLimitsDoc.kind,
+  version: 1,
+  scope: 'conversation',
+  history: 'latest',
+  fork: 'initial',
+  checkpointWhen: checkpointEvery(100),
+  initial: () => ({ limits: {} }),
+})
+export const docs = [UsageLimits]
+export const USAGE_LIMITS_KEPT = 10
+
 const terminal = { status: 'terminal', outcome: { status: 'completed', result: null } } as const
 const reportedReasons = ['model_error', 'no_model', 'interrupted', 'restart_limit']
 const failed = (task: TaskRecord<JsonValue, JsonValue, JsonValue>) =>
@@ -121,6 +139,19 @@ async function lastErrorBeforeNextGeneration(tx: Tx, task: Generation, next?: Ge
 
 export function diagnose(error: string, assistant?: AssistantMessage) {
   if (assistant && isRefusal(assistant)) return { hint: REFUSAL_HINT, temporary: false }
+  const limit = usageLimit(error)
+  if (limit)
+    return {
+      hint: `The plan's usage limit is used up${
+        limit.until
+          ? ` until ${new Date(limit.until)
+              .toISOString()
+              .replace(/:00\.000Z$/, ' UTC')
+              .replace('T', ' ')}`
+          : ''
+      }, so retrying cannot help: switch this conversation to another model and resume it with a message, or resume it after the reset`,
+      temporary: false,
+    }
   if (rateLimited(error))
     return {
       hint: 'Still rate limited after Pi’s retries; once the limit resets (or the agent has another model), resume this conversation with a message',
@@ -282,6 +313,30 @@ async function details(tx: Tx, metadata: ExtensionHost['metadata'], task: Genera
   } while (cursor && step === 'model request')
   const title = (await tx.doc(metadata, task.conversationId)).title ?? 'Untitled'
   return { upper, lower, step, assistant, title }
+}
+
+async function recordUsageLimit(
+  tx: Tx,
+  hit: Omit<UsageLimit, 'key' | 'conversations'> & {
+    conversation: UsageLimit['conversations'][number]
+  },
+) {
+  const { conversation, ...limit } = hit
+  const key = `${limit.provider}/${limit.model}@${limit.until ?? new Date(limit.at).toISOString().slice(0, 10)}`
+  const doc = await tx.doc(UsageLimits, ROOT_CONVERSATION_ID)
+  const first = doc.limits[key] === undefined
+  const conversations = doc.limits[key]?.conversations ?? []
+  if (!conversations.some((known) => known.id === conversation.id))
+    doc.limits[key] = {
+      ...limit,
+      ...doc.limits[key],
+      key,
+      conversations: [...conversations, conversation],
+    }
+  const keys = Object.keys(doc.limits)
+  for (const old of keys.slice(0, Math.max(0, keys.length - USAGE_LIMITS_KEPT)))
+    delete doc.limits[old]
+  return { key, first }
 }
 
 type WatchdogInput = Failure & {
@@ -497,7 +552,27 @@ export default function watchdog(host: ExtensionHost, wake: Wake = createWake())
       const providerError =
         (task.state.outcome.error.detail as { reason?: string } | undefined)?.reason ===
         'model_error'
+      const limit = providerError ? usageLimit(error) : undefined
+      if (limit) {
+        const { key, first } = await recordUsageLimit(tx, {
+          provider: info.assistant?.provider ?? 'provider',
+          model: info.assistant?.model ?? 'model',
+          error,
+          at: end,
+          ...limit,
+          conversation: { id: child.id, title: info.title },
+        })
+        limitCards.add(key)
+        if (first)
+          await host.emit(tx, RunFailed, {
+            text: `${key.split('@')[0]} hit its usage limit${limit.until ? ` until ${new Date(limit.until).toISOString()}` : ''}: runs on it stop instead of retrying`,
+            owner: 'user',
+            conversation: child.id,
+          })
+        if (owner === undefined) return
+      }
       const cutOffBySleep =
+        !limit &&
         providerError &&
         wake.asleep(Math.max(task.startedAt ?? end, end - SLEEP_CUTS_OFF_WITHIN_MS), end)
       const { retries, previous } = await continuedFrom(tx, recipient, runInputs)
@@ -523,6 +598,24 @@ export default function watchdog(host: ExtensionHost, wake: Wake = createWake())
         { conversationId: recipient, ownership: { kind: 'conversation' }, background: true },
       )
     }, context)
+  }
+
+  const limitCards = new Set<string>()
+  async function writeLimitCards() {
+    const ultimate = (await host.harness().snapshot(Standing, ROOT_CONVERSATION_ID, context))
+      ?.ultimate
+    const conversation = ultimate && (await host.harness().conversation(ultimate, context))
+    for (const key of limitCards) {
+      limitCards.delete(key)
+      await conversation?.submit(
+        {
+          type: 'write',
+          requestId: `watchdog.usage-limit:${key}`,
+          entry: { kind: UsageLimitEntry.kind, data: { key } },
+        },
+        context,
+      )
+    }
   }
 
   let recovery = Promise.resolve()
@@ -568,6 +661,7 @@ export default function watchdog(host: ExtensionHost, wake: Wake = createWake())
               inputs.filter((input) => input.conversationId === change.value.conversationId),
             ),
           )
+          .then(writeLimitCards)
           .catch((error: unknown) => host.notice(`Watchdog recovery failed: ${String(error)}`))
       }
     })
@@ -604,6 +698,11 @@ export default function watchdog(host: ExtensionHost, wake: Wake = createWake())
       return { scanned: found.toReversed(), rechecked: due }
     }, context)
     for (const task of [...scanned, ...rechecked]) await detect(task)
+    for (const key of Object.keys(
+      (await host.harness().snapshot(UsageLimits, ROOT_CONVERSATION_ID, context))?.limits ?? {},
+    ))
+      limitCards.add(key)
+    await writeLimitCards()
     await host.harness().commit(async (tx) => {
       const receipts = await tx.doc(Receipts, ROOT_CONVERSATION_ID)
       advanceWatermark(receipts, scanned)

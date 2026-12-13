@@ -1,5 +1,29 @@
+diff --git a/src/billing.ts b/src/billing.ts
+index c2250b3181a36998b4243224edc977a6ef8486a0..78082a0709a5f9919853ce7eceb5a008bb7c96c5 100644
+--- a/src/billing.ts
++++ b/src/billing.ts
+@@ -37,6 +37,19 @@ export function usageCreditsChargeError(info: RateLimitInfo): Error {
+   );
+ }
+ 
++/**
++ * A request Anthropic rejected because a plan limit is used up (Claude Code's rate_limit_info status `rejected`, such
++ * as a model's weekly allowance once usage credits are out). It stays rejected until `resetsAt`, so the error says
++ * "quota exceeded", which pi-ai's retry classifier treats as a non-retryable account error, and carries the reset time.
++ */
++export function usageLimitError(info: RateLimitInfo): Error {
++  const resets = typeof info.resetsAt === "number" ? ` until ${new Date(info.resetsAt * 1000).toISOString()}` : "";
++  const reason = info.overageDisabledReason ? `, ${info.overageDisabledReason}` : "";
++  return new Error(
++    `Claude Code usage limit reached: quota exceeded${resets} (${info.rateLimitType ?? "limit"}${reason})`,
++  );
++}
++
+ /** Rewrite an Anthropic usage-credit rejection into an actionable, non-retryable error. */
+ export function describeUsageCreditsRejection(message: string): string | undefined {
+   if (!USAGE_CREDITS_REJECTION.test(message)) return undefined;
 diff --git a/src/claude-cli.ts b/src/claude-cli.ts
-index b883a3fd7d9d28f7f7d106801e6f961e6bcf96ee..f7cf9e41a5ba0be61e33bd5a2babf8bbe0825d32 100644
+index b883a3fd7d9d28f7f7d106801e6f961e6bcf96ee..f522cbd086bba1fc00047859b8cdb567ba06b121 100644
 --- a/src/claude-cli.ts
 +++ b/src/claude-cli.ts
 @@ -1,4 +1,5 @@
@@ -8,6 +32,15 @@ index b883a3fd7d9d28f7f7d106801e6f961e6bcf96ee..f7cf9e41a5ba0be61e33bd5a2babf8bb
  import { constants as fsConstants, existsSync } from "node:fs";
  import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
  import { tmpdir } from "node:os";
+@@ -8,7 +9,7 @@ import { createInterface } from "node:readline";
+ import { spawn, type ChildProcess } from "node:child_process";
+ import { registerSessionResourceCleanup } from "@earendil-works/pi-ai";
+ import { TurnRelay } from "./turn-relay.ts";
+-import { usageCreditsAllowed, usageCreditsChargeError, type RateLimitInfo } from "./billing.ts";
++import { usageCreditsAllowed, usageCreditsChargeError, usageLimitError, type RateLimitInfo } from "./billing.ts";
+ import { envFlagEnabled } from "./env.ts";
+ import type { DiscoveredClaudeModel } from "./model-catalog.ts";
+ import type {
 @@ -242,22 +243,24 @@ export async function getClaudeStatus(
    }
  
@@ -232,13 +265,12 @@ index b883a3fd7d9d28f7f7d106801e6f961e6bcf96ee..f7cf9e41a5ba0be61e33bd5a2babf8bb
    if (nativeSystemInjections) {
      messages = injectNativeSystemMessages(messages!, nativeSystemInjections);
      payload.messages = messages;
--    normalizeLeadingSystemCache(payload.system);
++  }
++  if (initialSystemMessages?.length || nativeSystemInjections) {
+     normalizeLeadingSystemCache(payload.system);
++    setReplayCacheBreakpoints(messages!);
    }
 -  if (initialSystemMessages?.length || nativeSystemInjections) setReplayCacheBreakpoints(messages!);
-+  if (initialSystemMessages?.length || nativeSystemInjections) {
-+    normalizeLeadingSystemCache(payload.system);
-+    setReplayCacheBreakpoints(messages!);
-+  }
  
    return Buffer.from(JSON.stringify(payload));
  }
@@ -304,7 +336,7 @@ index b883a3fd7d9d28f7f7d106801e6f961e6bcf96ee..f7cf9e41a5ba0be61e33bd5a2babf8bb
        input.betas,
      );
  
-@@ -1181,6 +1254,7 @@ class ClaudeProcess {
+@@ -1181,10 +1254,12 @@ class ClaudeProcess {
        }
        await this.relay.settled();
        input.signal?.throwIfAborted();
@@ -312,9 +344,16 @@ index b883a3fd7d9d28f7f7d106801e6f961e6bcf96ee..f7cf9e41a5ba0be61e33bd5a2babf8bb
  
        let message: NativeMessage | undefined;
        if (this.relay.used) {
-@@ -1214,11 +1288,7 @@ class ClaudeProcess {
+         if (this.relay.status !== 200 || !this.relay.capture.complete || !this.relay.capture.message) {
++          if (rateLimit?.status === "rejected") throw usageLimitError(rateLimit);
+           let detail = `status ${this.relay.status ?? "unknown"}, capture ${this.relay.capture.complete ? "complete" : "incomplete"}`;
+           if (this.relay.failure) detail += `, relay failure ${this.relay.failure}`;
+           if (this.relay.denied) detail += `, native retries denied ${this.relay.denied}`;
+@@ -1213,12 +1288,9 @@ class ClaudeProcess {
+       }
  
        // Native error assistants are not collected; report their text instead of "Incomplete".
++      if (!message && nativeError && rateLimit?.status === "rejected") throw usageLimitError(rateLimit);
        if (!message && nativeError) throw new Error(`Claude Code API error: ${nativeError}`);
 -      if (!message || !sawMessageStop || !result) {
 -        throw new Error(
