@@ -88,7 +88,7 @@ declare const ultimate: {
   traceTree(traceId: string, options?: { project?: string; machine?: string }): Promise<unknown[]>
   /** All stored conversations: id, owner, and for listed ones title, label, cwd, busy, inputAt and concluded. Live rows also give `underway`: own work, owned subagents or queued background results at any depth. */
   conversations(options?: { project?: string; machine?: string }): Promise<unknown[]>
-  /** Newest-first fork-aware stored history, including before resets and compactions. before is an exclusive entry ID. Entries are compact: message text whole, tool results kept at start and end, args and data cut, no thinking; full returns stored entries. */
+  /** Newest-first fork-aware stored history, including before resets and compactions; resolves to the array itself (no `.entries` field: `x.entries || x` takes the array's own `.entries` method). before is an exclusive entry ID. Entries are compact: message text whole, tool results kept at start and end, args and data cut, no thinking; full returns stored entries. */
   entries(
     conversationId: number,
     options?: {
@@ -113,7 +113,7 @@ declare const ultimate: {
       data?: string
     }[]
   >
-  /** Case-sensitive substring search over all stored entry JSON, including history before resets and compactions. kinds keeps only those entry kinds. Hits are compact, about 200 characters of the entry JSON around the match; full returns whole entries, or read one with entries(conversation, {before: id + 1, limit: 1}). */
+  /** Case-sensitive substring search over all stored entry JSON, including history before resets and compactions; resolves to the array of hits itself. kinds keeps only those entry kinds. Hits are compact, about 200 characters of the entry JSON around the match; full returns whole entries, or read one with entries(conversation, {before: id + 1, limit: 1}). */
   search(
     text: string,
     options?: {
@@ -169,7 +169,7 @@ declare const ultimate: {
   (where an exit code is), arguments and non-`pi.*` data cut, no thinking or usage; `full: true` returns stored
   records. `entries` resolves to the array itself, newest first (filter it directly, no `.entries` field), and a
   compact `data`, when present, is a JSON string cut at 500 characters: don't parse it; read with `full: true` to get
-  `data` as the stored object. `search` returns hits with about 200 characters around the match instead. Limits default to 100 and are
+  `data` as the stored object. `search` likewise resolves to the array of hits, with about 200 characters around the match instead. Limits default to 100 and are
   clamped to 1–1000; page `entries` with the oldest returned id as the exclusive `before`.
 - `ultimate.trace(query)` and `traceTree(id)`: recorded service, action, reactor, tool and model calls.
 - `ultimate.doc(kind, conversationId?, options?)`: an exported document or `pi.agent`/`pi.inbox`/`pi.live`/`pi.usage`.

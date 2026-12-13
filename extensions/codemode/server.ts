@@ -308,12 +308,13 @@ function helpers(host: ExtensionHost): Helper[] {
     {
       name: 'entries',
       summary:
-        '(conversationId, options?) — conversation history: an array of entries, newest first ({ id, kind, role?, text?, data? }); data, when present, is a JSON string cut at 500 characters unless full: true',
+        "(conversationId, options?) — conversation history: resolves to the array itself, newest first ({ id, kind, role?, text?, data? }); filter it directly (never `x.entries || x`: that is the array's own .entries method); data, when present, is a JSON string cut at 500 characters unless full: true",
       execute: read('entries', 1),
     },
     {
       name: 'search',
-      summary: '(text, options?) — case-sensitive history search',
+      summary:
+        '(text, options?) — case-sensitive history search: resolves to the array of hits itself ({ conversation, id, kind, excerpt })',
       execute: read('search', 1),
     },
     {
