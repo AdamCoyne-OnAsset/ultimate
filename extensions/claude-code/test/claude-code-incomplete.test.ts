@@ -111,3 +111,74 @@ it("reports Claude Code's own refusal of a turn, not its stderr warning", async 
   // Pi compacts on an overflow instead of retrying it.
   expect(isContextOverflow(message)).toBe(true)
 })
+
+// On 12-11 Fable's weekly allowance ran out with usage credits out too. Claude Code reported rate_limit_info status
+// `rejected` until the reset, but the relay's 429 "would exceed your account's rate limit. Please try again later." was
+// the error: pi-ai retried it and the pause extension held every run for a short rate limit, for days.
+it('stops on a rejected usage limit with its reset time instead of retrying a rate limit', async () => {
+  const rejected = {
+    status: 'rejected',
+    resetsAt: 1797321600,
+    rateLimitType: 'seven_day_overage_included',
+    overageStatus: 'rejected',
+    overageDisabledReason: 'out_of_credits',
+  }
+  useSpawn(((_command: string, args: string[]) => {
+    const stdin = new PassThrough()
+    const stdout = new PassThrough()
+    const child = Object.assign(new EventEmitter(), {
+      stdin,
+      stdout,
+      stderr: new PassThrough(),
+      pid: undefined,
+      exitCode: null as number | null,
+      signalCode: null,
+    })
+    const exit = (...lines: object[]) => {
+      stdout.end(lines.map((line) => `${JSON.stringify(line)}\n`).join(''))
+      stdout.once('end', () => {
+        child.exitCode = 0
+        child.emit('exit', 0, null)
+      })
+    }
+    if (args.includes('status')) exit({ loggedIn: true, subscriptionType: 'max' })
+    else
+      stdin.once('data', () =>
+        // What Claude Code 2.1.346 wrote for a Fable request with the allowance used up, shortened.
+        exit(
+          { type: 'rate_limit_event', rate_limit_info: rejected },
+          {
+            type: 'assistant',
+            message: {
+              model: '<synthetic>',
+              role: 'assistant',
+              stop_reason: 'stop_sequence',
+              content: [
+                { type: 'text', text: "You've hit your Fable limit · resets Dec 15, 8am (UTC)." },
+              ],
+            },
+            error: 'rate_limit',
+          },
+          { type: 'result', subtype: 'success', is_error: true, num_turns: 1 },
+        ),
+      )
+    return child
+  }) as unknown as Spawn)
+  const model = createClaudeCodeProvider().getModels()[0]
+  const message = await streamClaudeCode(
+    model,
+    normalizeContext({ messages: [{ role: 'user', content: 'Say ok.', timestamp: 0 }] }),
+    {
+      env: {
+        PI_CLAUDE_CODE_COMMAND: process.execPath,
+        ANTHROPIC_API_KEY: '',
+        ANTHROPIC_AUTH_TOKEN: '',
+        ANTHROPIC_BASE_URL: '',
+      },
+    },
+  ).result()
+  expect(message.errorMessage).toBe(
+    'Claude Code usage limit reached: quota exceeded until 2026-12-15T08:00:00.000Z (seven_day_overage_included, out_of_credits)',
+  )
+  expect(isRetryableAssistantError(message)).toBe(false)
+})

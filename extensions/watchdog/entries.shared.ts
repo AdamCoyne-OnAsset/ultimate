@@ -6,3 +6,5 @@ export const FailureEntry = defineEntry<Failure>('watchdog.failure')
 export const StandingFailureEntry = defineEntry<Failure>('watchdog.standing-failure')
 
 export const LeftOutEntry = defineEntry<{ entries: number[] }>('watchdog.left-out')
+
+export const UsageLimitEntry = defineEntry<{ key: string }>('watchdog.usage-limit')
