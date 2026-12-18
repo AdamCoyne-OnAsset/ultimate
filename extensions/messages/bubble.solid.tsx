@@ -250,7 +250,8 @@ function History(props: { id: number; answer?: Receipt; questions: Question[]; c
                 </Navigate>
               )}
             </Show>
-            <Time at={reply().at} class="ml-auto" />
+            <span class="ml-auto text-muted-foreground/70">card {props.id}</span>
+            <Time at={reply().at} class="shrink-0" />
           </div>
         )}
       </Show>

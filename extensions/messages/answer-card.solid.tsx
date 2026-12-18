@@ -423,6 +423,7 @@ function AnswerCard(props: CardProps & { id: number }) {
         <div class="flex items-center gap-2 px-3 pt-2.5 pb-1 font-mono text-[0.6875rem] text-muted-foreground">
           <MessageCircleQuestion class="size-3.5 text-brand" />
           <span>{questions().length === 1 ? '1 question' : `${questions().length} questions`}</span>
+          <span class="text-muted-foreground/70">· card {props.id}</span>
           <Show when={openQuestion(props.message)}>
             <span class="ml-auto text-amber-700 dark:text-amber-300">Awaiting your reply</span>
           </Show>
