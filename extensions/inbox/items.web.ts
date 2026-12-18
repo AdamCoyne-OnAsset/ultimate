@@ -5,6 +5,7 @@ import remarkParse from 'remark-parse'
 import { unified } from 'unified'
 import { closedWord, openQuestion } from '../../lib/message-state.shared.ts'
 import type { Message } from '../messages/refs.ts'
+import { plainText } from '../../lib/plain-text.shared.ts'
 import type { InboxItem } from './points.web.ts'
 import type { Item } from './refs.ts'
 
@@ -223,7 +224,7 @@ export function toRow(entry: Entry): Row {
     ...senderOf(entry),
     tag: tagOf(entry),
     title: readerText(titleOf(entry)),
-    gist: gist && readerText(gist),
+    gist: gist && (message ? plainText(gist) : readerText(gist)),
     more: Math.max(0, (message?.questions?.length ?? 0) - 1),
     message: message?.id,
     look: lookOf(entry),

@@ -2,6 +2,7 @@ import type { OverviewRow } from '../conversations/types.ts'
 import type { Message, Question } from '../messages/api.ts'
 import type { LandedData } from '../workspaces/api.ts'
 import type { Answer } from '../messages/refs.ts'
+import { plainText } from '../../lib/plain-text.shared.ts'
 
 export type Push = {
   title: string
@@ -51,7 +52,7 @@ export function questionPush(
     title: message.from === ultimate ? 'Ultimate' : title || `#${message.from}`,
     body: preview(
       questions.length === 1
-        ? questions[0].text
+        ? plainText(questions[0].text)
         : questions.length
           ? `${preview(message.text)} (${questions.length} questions)`
           : message.text,

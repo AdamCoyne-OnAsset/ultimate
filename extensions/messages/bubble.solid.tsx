@@ -261,21 +261,26 @@ function History(props: { id: number; answer?: Receipt; questions: Question[]; c
             response()?.answers.find((a) => a.question === question().text.trim())?.answer
           const values = () => [selected() ?? []].flat()
           const scale = () => question().scale
+          const text = () => (
+            <Markdown class="question-text min-w-0 flex-1" text={question().text} />
+          )
           return (
             <div class="flex gap-2 py-1.5 text-[0.8125rem] leading-snug">
               <span class="min-w-4 pt-0.5 font-mono text-[0.6875rem] text-muted-foreground">
                 {number()}
               </span>
               <div class="min-w-0 flex-1 break-words">
-                <Show when={question().kind !== 'text'} fallback={question().text}>
+                <Show when={question().kind !== 'text'} fallback={text()}>
                   <Collapsible>
-                    <CollapsibleTrigger
-                      aria-label={`Options for question ${number()} · message ${props.id}`}
-                      class="flex w-full items-start justify-between gap-2 text-left hover:text-brand aria-expanded:[&>svg]:rotate-90"
-                    >
-                      {question().text}
-                      <ChevronRight class="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-                    </CollapsibleTrigger>
+                    <div class="flex items-start justify-between gap-2">
+                      {text()}
+                      <CollapsibleTrigger
+                        aria-label={`Options for question ${number()} · message ${props.id}`}
+                        class="shrink-0 text-muted-foreground hover:text-brand aria-expanded:[&>svg]:rotate-90"
+                      >
+                        <ChevronRight class="mt-0.5 size-3.5" />
+                      </CollapsibleTrigger>
+                    </div>
                     <CollapsibleContent class="my-2 space-y-1.5 border-l border-border pl-3 text-xs text-muted-foreground">
                       <For each={choices(question())}>
                         {(option) => (

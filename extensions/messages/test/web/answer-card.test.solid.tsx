@@ -519,3 +519,25 @@ it('holds Send while a note’s file uploads, then sends it to the asker as an a
   ])
   await registry.setLoaders({})
 })
+
+it('renders a question as Markdown while open and as one plain line once passed', () => {
+  const drafted: Message = {
+    ...message,
+    id: 21,
+    questions: [
+      {
+        text: '**Post this?**\n\n> Hi team, the `fix` is [here](https://example.com).',
+        kind: 'confirm',
+      },
+      { text: 'Land it?', kind: 'confirm' },
+    ],
+  }
+  const card = renderSolid(() => <MessageQuestions message={drafted} keys={false} />)
+  const open = card.querySelector('[data-question="0"] .question-text')
+  expect(open?.querySelector('strong')?.textContent).toBe('Post this?')
+  expect(open?.querySelector('blockquote code')?.textContent).toBe('fix')
+  expect(card.querySelector('[data-question="1"] .question-text')).toBeNull()
+  expect(card.querySelector('[data-question="1"] button')?.getAttribute('aria-label')).toBe(
+    'Open question 2 · message 21: Land it?',
+  )
+})

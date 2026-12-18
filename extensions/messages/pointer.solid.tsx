@@ -7,6 +7,7 @@ import { openMessage, useAccentOf } from './card-parts.solid.tsx'
 import { closedWord, openQuestion } from './data.web.ts'
 import { AnsweredEntry, AskedEntry } from './entries.shared.ts'
 import { MessagesDoc } from './refs.ts'
+import { plainText } from '../../lib/plain-text.shared.ts'
 import type { QuestionNotice } from './refs.ts'
 import { Address } from './ui.solid.tsx'
 
@@ -43,8 +44,11 @@ function Pointer(props: { asked: QuestionNotice }) {
       return `${result.dismissed ? 'dismissed' : 'answered'}${result.via ? ' for you' : ''}`
     return asked && (closedWord(asked) ?? (asked.state === 'dismissed' ? 'dismissed' : undefined))
   }
-  const text = () =>
-    state() ? (message()?.questions?.[0]?.text ?? outcome()?.summary) : props.asked.summary
+  const question = () => {
+    const text = message()?.questions?.[0]?.text
+    return text && plainText(text)
+  }
+  const text = () => (state() ? (question() ?? outcome()?.summary) : props.asked.summary)
   return (
     <Card attention={open()} data-message-pointer={props.asked.message}>
       <header class="flex min-w-0 items-center gap-2 px-3 py-2 font-mono text-[0.6875rem] text-muted-foreground">

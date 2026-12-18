@@ -7,11 +7,14 @@ import { Toggle } from '@/components/ui/toggle.solid.tsx'
 import { cn, PromptBox } from '@/sdk/solid'
 import type { Question } from './refs.ts'
 import { answerOf, choices, keyOf, position } from './card-state.web.ts'
+import { plainText } from '../../lib/plain-text.shared.ts'
 import type { Draft } from './card-state.web.ts'
 
 const mark =
   'size-3 transition-[scale,opacity] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] starting:scale-40 starting:opacity-0'
 const ring = 'outline-none focus-visible:ring-2 focus-visible:ring-ring/50'
+const header =
+  'flex h-auto w-full items-center justify-start gap-2.5 rounded-md px-2.5 py-2 text-left font-normal whitespace-normal'
 
 const optionClass =
   'group/option flex h-auto min-h-9 w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left text-[0.8125rem] leading-snug font-normal whitespace-normal motion-safe:active:scale-[0.995] max-md:min-h-11'
@@ -145,6 +148,23 @@ export function QuestionItem(props: {
             .join(',')
     return `${number()}${keys}`
   }
+  const plain = createMemo(() => plainText(props.question.text))
+  const badge = () => (
+    <span
+      class={cn(
+        'flex size-5 shrink-0 items-center justify-center rounded-full font-mono text-[0.625rem] transition-colors duration-200',
+        words()
+          ? 'bg-brand/15 text-brand'
+          : props.current
+            ? 'border border-foreground/30 text-foreground'
+            : 'border border-dashed border-muted-foreground/40 text-muted-foreground',
+      )}
+    >
+      <Show when={words() && !props.current} fallback={number()}>
+        <Check stroke-width={3} class={cn(mark, 'size-2.5')} />
+      </Show>
+    </span>
+  )
   const field = (placeholder: string, focus = false) => (
     <Field
       value={props.draft?.text ?? ''}
@@ -238,53 +258,46 @@ export function QuestionItem(props: {
         props.current ? 'border-border/80 bg-background/50' : 'border-transparent',
       )}
     >
-      <legend class="sr-only">{props.question.text}</legend>
-      <Button
-        aria-label={`Open ${name()}: ${props.question.text}`}
-        aria-expanded={props.current ? 'true' : 'false'}
-        tabindex={props.current ? -1 : 0}
-        disabled={props.disabled}
-        onClick={() => props.onOpen()}
-        class={cn(
-          'flex h-auto w-full items-center justify-start gap-2.5 rounded-md px-2.5 py-2 text-left font-normal whitespace-normal',
-          ring,
-          props.current ? 'cursor-default' : 'hover:bg-muted/40',
-        )}
-        size={null}
-        variant={null}
+      <legend class="sr-only">{plain()}</legend>
+      <Show
+        when={props.current}
+        fallback={
+          <Button
+            aria-label={`Open ${name()}: ${plain()}`}
+            aria-expanded="false"
+            tabindex={0}
+            disabled={props.disabled}
+            onClick={() => props.onOpen()}
+            class={cn(header, ring, 'hover:bg-muted/40')}
+            size={null}
+            variant={null}
+          >
+            {badge()}
+            <span class="min-w-0 shrink truncate text-[0.8125rem] leading-snug text-foreground/85">
+              {plain()}
+            </span>
+            <Show when={words()}>
+              <span class="ml-auto flex min-w-0 shrink-[2] items-center gap-1.5">
+                <span class="shrink-0 font-mono text-[0.6875rem] text-brand">{tag()}</span>
+                <span class="truncate font-sans text-xs text-foreground/80">{words()}</span>
+              </span>
+            </Show>
+          </Button>
+        }
       >
-        <span
-          class={cn(
-            'flex size-5 shrink-0 items-center justify-center rounded-full font-mono text-[0.625rem] transition-colors duration-200',
-            words()
-              ? 'bg-brand/15 text-brand'
-              : props.current
-                ? 'border border-foreground/30 text-foreground'
-                : 'border border-dashed border-muted-foreground/40 text-muted-foreground',
-          )}
-        >
-          <Show when={words() && !props.current} fallback={number()}>
-            <Check stroke-width={3} class={cn(mark, 'size-2.5')} />
+        <div class={cn(header, 'items-start')}>
+          {badge()}
+          <Markdown
+            class="question-text min-w-0 flex-1 pt-px text-[0.8125rem] leading-snug text-foreground"
+            text={props.question.text}
+          />
+          <Show when={multi()}>
+            <span class="mt-0.5 shrink-0 font-mono text-[0.6875rem] text-muted-foreground">
+              pick any
+            </span>
           </Show>
-        </span>
-        <span
-          class={cn(
-            'min-w-0 text-[0.8125rem] leading-snug',
-            props.current ? 'flex-1 text-foreground' : 'shrink truncate text-foreground/85',
-          )}
-        >
-          {props.question.text}
-        </span>
-        <Show when={!props.current && words()}>
-          <span class="ml-auto flex min-w-0 shrink-[2] items-center gap-1.5">
-            <span class="shrink-0 font-mono text-[0.6875rem] text-brand">{tag()}</span>
-            <span class="truncate font-sans text-xs text-foreground/80">{words()}</span>
-          </span>
-        </Show>
-        <Show when={props.current && multi()}>
-          <span class="shrink-0 font-mono text-[0.6875rem] text-muted-foreground">pick any</span>
-        </Show>
-      </Button>
+        </div>
+      </Show>
       <div
         class={cn(
           'grid transition-[grid-template-rows] duration-200 ease-out',
