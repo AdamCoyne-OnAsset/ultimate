@@ -59,7 +59,7 @@ function narratorFor(host: ExtensionHost) {
         NARRATOR_SYSTEM,
         prompt,
         AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
-        { model, maxTokens: 96 },
+        { model: { ...model, thinking: 'off' }, maxTokens: 96 },
       )
       if (response.stopReason !== 'stop' || !response.text.trim()) {
         if (!signal.aborted)
