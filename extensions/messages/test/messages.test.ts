@@ -306,12 +306,18 @@ async function fixture(sendGate?: {
         text: body,
         images,
         questions = [{ text: 'Go?', kind: 'confirm' }],
+        replaces,
         ...rest
       } = JSON.parse(command.slice(5))
       return fauxAssistantMessage(
         [
           to === 'user'
-            ? fauxToolCall('ask', { text: body, questions, ...(images ? { images } : {}) })
+            ? fauxToolCall('ask', {
+                text: body,
+                questions,
+                ...(images ? { images } : {}),
+                ...(replaces ? { replaces } : {}),
+              })
             : fauxToolCall('message', { to, text: body, ...(images ? { images } : {}), ...rest }),
         ],
         { stopReason: 'toolUse' },
@@ -1696,6 +1702,88 @@ it('keeps one open card per branch: a new ask replaces the old one, still answer
     1,
   )
 })
+it("closes the standing agent's own cards its new ask replaces, and leaves answered ones as they are", async () => {
+  const f = await fixture()
+  const message = async (id: number) => (await f.log())!.messages.find((m) => m.id === id)
+  const open = async () => (await f.service().openQuestions(context)).map((q) => q.message)
+  await f.send('user', 'PR 1 at a')
+  await f.send('user', 'PR 2 at a')
+  await f.send('user', 'PR 1 at b', { replaces: [1] })
+  expect(await message(1)).toMatchObject({ state: 'dismissed', closed: { replacedBy: 3 } })
+  expect(await open()).toEqual([2, 3])
+  expect(f.transcripts.join('\n')).not.toContain('was already')
+
+  await f.service().answer(1, 'Approve', context)
+  await until(() =>
+    f.observed.some((t) =>
+      t.includes('Answer to message 1, which your message 3 replaced:\nApprove'),
+    ),
+  )
+
+  await f.service().answer(2, 'Post it', context)
+  await f.service().dismiss(3, context)
+  await f.opened.harness.waitForIdle(context)
+  const [answered, dismissed] = [await message(2), await message(3)]
+  await f.send('user', 'Both at c', { replaces: [2, 3] })
+  expect(await message(2)).toEqual(answered)
+  expect(await message(3)).toEqual(dismissed)
+  const asked = (await f.log())!.messages.at(-1)!
+  expect(await open()).toEqual([asked.id])
+  const output = (await f.opened.root.context(context)).entries.findLast(
+    (e) => e.kind === 'pi.tool-result',
+  )
+  expect(JSON.stringify(output)).toContain('Message 2 was already answered and stays as it is')
+  expect(JSON.stringify(output)).toContain('Message 3 was already dismissed and stays as it is')
+})
+it("refuses to replace another agent's card or an unknown one, posting and closing nothing", async () => {
+  const f = await fixture()
+  await f.send('user', 'Mine')
+  await (
+    await f.recipient.submit(
+      { type: 'input', content: 'SEND ' + JSON.stringify({ to: 'user', text: 'Theirs' }) },
+      context,
+    )
+  ).wait(context)
+  const before = await f.log()
+  for (const other of [2, 99]) {
+    await f.send('user', 'New', { replaces: [1, other] })
+    expect(await f.log()).toEqual(before)
+    expect(f.observed).toContainEqual(
+      expect.stringContaining(`message ${other} is not a question of yours to the user`),
+    )
+  }
+})
+it.each([false, true])(
+  'replays an interrupted replacing ask once (afterMemo: %s)',
+  async (afterMemo) => {
+    let gated = 0
+    const pause = { gate: gate(), afterMemo, entered: false, conversation: () => gated }
+    const f = await fixture(pause)
+    await f.send('user', 'Old')
+    gated = f.opened.root.id
+    await f.opened.root.submit(
+      { type: 'input', content: 'SEND {"to":"user","text":"New","replaces":[1]}' },
+      context,
+    )
+    await until(() => pause.entered)
+    const before = await f.log()
+    expect(before!.messages).toMatchObject([
+      { id: 1, state: 'dismissed', closed: { replacedBy: 2 } },
+      { id: 2, state: 'delivered' },
+    ])
+    await f.opened.close()
+    await f.open()
+    pause.gate.release()
+    await f.opened.root.waitForIdle(context)
+    expect(await f.log()).toEqual(before)
+    const output = (await f.opened.root.context(context)).entries.findLast(
+      (e) => e.kind === 'pi.tool-result',
+    )
+    expect(JSON.stringify(output)).toContain(
+      'Asked as message 2. It replaces your open question (message 1)',
+    )
+  },
+)
 it('forwards images into a new branch with its prompt', async () => {
   const f = await fixture()
   const tool = (await f.opened.root.agent(context)).deferred.find((t) => t.name === 'branch')!

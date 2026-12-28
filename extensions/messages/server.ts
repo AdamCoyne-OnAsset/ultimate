@@ -7,7 +7,7 @@ import type {
   EntryId,
 } from '@earendil-works/pi-durable'
 import { BACKGROUND_CONTEXT, withAbortSignal } from '@earendil-works/chord/context'
-import { bool, obj, opt, str } from '@earendil-works/pi-schema'
+import { arr, bool, int, obj, opt, str } from '@earendil-works/pi-schema'
 import {
   defineExtension,
   defineTask,
@@ -30,7 +30,7 @@ import { Concluded, ConversationsApi } from '../conversations/api.ts'
 import { append } from './log.ts'
 import { Messages, MessagesApi } from './api.ts'
 import type { Message } from './api.ts'
-import { answerable } from '../../lib/message-state.shared.ts'
+import { answerable, closedWord } from '../../lib/message-state.shared.ts'
 import {
   gist,
   openQuestion,
@@ -523,6 +523,12 @@ export default function messages(host: ExtensionHost) {
           text: str({ minLength: 1 }),
           questions: questionsParameter,
           images: opt(imagesParameter),
+          replaces: opt(
+            arr(int(), {
+              description:
+                "Message numbers of your own earlier cards this one makes outdated, like [12]: they close as it posts, and leave the user's Inbox. One the user already answered or dismissed stays as it is, and the result says so.",
+            }),
+          ),
         }),
         ...safeToRerun(
           'The task-scoped receipt deduplicates admission; the memo returns the same id on replay.',
@@ -541,19 +547,20 @@ export default function messages(host: ExtensionHost) {
                   questions: input.questions,
                   images:
                     typeof input.images === 'number' ? parseEntryId(input.images) : input.images,
+                  replaces: input.replaces,
                 },
                 ctx,
                 { taskId: api.taskId, callId: api.callId },
               ),
               ctx,
             ))
+          const logged =
+            (await host.harness().snapshot(Messages, ROOT_CONVERSATION_ID, ctx))?.messages ?? []
           const replaced =
             (await api.memo<number[]>('replaced', ctx)) ??
             (await api.memo(
               'replaced',
-              (
-                (await host.harness().snapshot(Messages, ROOT_CONVERSATION_ID, ctx))?.messages ?? []
-              ).flatMap((m) =>
+              logged.flatMap((m) =>
                 m.closed && 'replacedBy' in m.closed && m.closed.replacedBy === id ? [m.id] : [],
               ),
               ctx,
@@ -561,11 +568,21 @@ export default function messages(host: ExtensionHost) {
           const closing = replaced.length
             ? ` It replaces your open question${replaced.length === 1 ? '' : 's'} (message ${replaced.join(', ')}), which no longer wait${replaced.length === 1 ? 's' : ''} on the user.`
             : ''
+          const alreadyClosed = [...new Set(input.replaces)]
+            .filter((replacedId) => !replaced.includes(replacedId))
+            .map((replacedId) => {
+              const message = logged.find((m) => m.id === replacedId)
+              const state = message && (closedWord(message) ?? message.state)
+              return state === 'answered'
+                ? ` Message ${replacedId} was already answered and stays as it is: if you have not read that answer yet, it arrives as an input.`
+                : ` Message ${replacedId} was already ${state ?? 'answered or dismissed'} and stays as it is.`
+            })
+            .join('')
           return {
             output: [
               {
                 type: 'text',
-                text: `Asked as message ${id}.${closing} Your run ends with this round.`,
+                text: `Asked as message ${id}.${closing}${alreadyClosed} Your run ends with this round.`,
               },
             ],
           }

@@ -94,8 +94,8 @@ reported, or @ultimate after messaging another project, waits on nothing.
 
 ## Asking the user
 
-`ask { text, questions, images? }` asks the user with an answer card in the caller's own conversation and is the
-run's final answer; any conversation except a subagent may call it. It stores a reply-expected message to `user` and
+`ask { text, questions, images?, replaces? }` asks the user with an answer card in the caller's own conversation and is
+the run's final answer; any conversation except a subagent may call it. It stores a reply-expected message to `user` and
 ends the run after its tool round, even beside other calls (an `afterTools` hook returns `{ terminate: true }`). Routing
 reads the ask's `text` as the run's answer (`answer.ts`), so it goes where the run's final answer goes. A codemode script
 cannot call it, since a script cannot end the run. While a user message it has read is open, @ultimate's ask answers it
@@ -118,6 +118,10 @@ neither starts a run. While questions to the user are open (@ultimate sees every
 an input is preceded by a `board.open` note listing them and pointing to the Inbox when the open set changed since that
 conversation's last note, a compaction or reset moved its context head, or 24 hours passed (`board.open-noted`, per
 conversation, reset on fork).
+
+**Replacing a card.** A standing agent names the cards its new ask makes outdated in `replaces: [N]`; they close in the
+same commit and the same way. A number that is not the asker's own question to the user refuses the ask before anything
+is posted. A card the user already answered or dismissed stays as it is, and the ask's result says so.
 
 `questions` are declared by the `ask` and validated at the tool boundary (`questions.ts`): the tool refuses, naming the
 question, no questions, a choice or multi with fewer than two options or repeated labels or keys, an option that is

@@ -54,6 +54,7 @@ export async function send(
     images?: ImagesRef
     dismiss?: boolean
     questions?: Question[]
+    replaces?: number[]
   },
   ctx: Context,
   options: {
@@ -159,6 +160,15 @@ export async function send(
     if (from === 'user' && input.re !== undefined)
       for (const m of (await tx.doc(Messages, ROOT_CONVERSATION_ID)).messages)
         if (m.id === input.re && stillTakes(m)) m.state = input.dismiss ? 'dismissed' : 'answered'
+    for (const id of input.replaces ?? [])
+      if (
+        !(await tx.doc(Messages, ROOT_CONVERSATION_ID)).messages.some(
+          (m) => m.id === id && m.from === from && m.to === 'user' && m.reply,
+        )
+      )
+        throw new Error(
+          `replaces: message ${id} is not a question of yours to the user, or closed so long ago that the log dropped it. Nothing was asked: ask again without it.`,
+        )
     let re = input.re
     if (from !== 'user' && to === 'user') {
       const owedToUser = (await tx.doc(Messages, ROOT_CONVERSATION_ID)).messages.find(
@@ -196,9 +206,14 @@ export async function send(
       message.reply &&
       typeof from === 'number' &&
       !Object.values(standing ?? {}).includes(from)
-    if (askerKeepsOneCard)
+    if (askerKeepsOneCard || input.replaces)
       for (const m of (await tx.doc(Messages, ROOT_CONVERSATION_ID)).messages)
-        if (m.from === from && m.id !== message.id && openQuestion(m)) {
+        if (
+          m.from === from &&
+          m.id !== message.id &&
+          openQuestion(m) &&
+          (askerKeepsOneCard || input.replaces?.includes(m.id))
+        ) {
           m.state = 'dismissed'
           m.closed = { replacedBy: message.id }
         }
