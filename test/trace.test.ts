@@ -657,6 +657,23 @@ it('summarises values: secret keys redacted, long values cut, unserializable sai
   expect(summary(undefined)).toBe(undefined)
 })
 
+it('records a service call given the model runtime without the logins it holds', async () => {
+  class Runtime {
+    credentials = { anthropic: { type: 'oauth', refresh: 'made-up-r', access: 'made-up-a' } }
+  }
+  const trace = callTrace(join(await temp(), 'trace.sqlite'))
+  trace.open()
+  const runtime = guardToolArguments(new Runtime() as never) as unknown as Runtime
+  const { credentials } = runtime
+  trace.run({ ...call('ask'), args: [runtime, credentials, 'the prompt'] }, () => ({ runtime }))
+  const [row] = trace.reader.query()
+  trace.close()
+  expect(row.args).toBe(
+    '["[Runtime]",{"anthropic":{"type":"oauth","refresh":"[redacted]","access":"[redacted]"}},"the prompt"]',
+  )
+  expect(row.result).toBe('{"runtime":"[Runtime]"}')
+})
+
 type Execute = (
   args: object,
   api: { conversationId: number; taskId: number; callId: string },

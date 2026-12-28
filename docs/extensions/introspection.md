@@ -33,7 +33,8 @@ its reactors run later under the event's copy of its context and need it as thei
 it cuts writes by ~89 %.
 
 Arguments and results are stored as JSON summaries of about 300 characters with values under keys matching
-`/secret|token|password|key|auth/i` replaced by `[redacted]`; tool calls keep none (the transcript has them). Calls
+`/secret|token|password|key|auth/i`, `access` or `refresh` replaced by `[redacted]`, and a class instance (the model
+runtime, which holds the logins) by its class name alone; tool calls keep none (the transcript has them). Calls
 into an extension whose `server.ts` exports `traceSealed = true` keep neither, nor an error message, only the error's
 class: every extension whose actions or services take or return credentials declares it (`secrets` for secret values,
 `models` for API keys and OAuth codes, `cloud` for its join token, `push` for subscription keys, `tailscale` for its

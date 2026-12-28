@@ -73,7 +73,14 @@ const comparableUnsealedRootCallKey = (
   !parent && (call.kind === 'action' || call.kind === 'service') && !call.sealed
     ? `${call.name}\0${args ?? ''}`
     : undefined
-const SECRET = /secret|token|password|key|auth/i
+const SECRET = /secret|token|password|key|auth|^(access|refresh)$/i
+
+const instanceName = (item: unknown) => {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return undefined
+  const prototype = Object.getPrototypeOf(item) as object | null
+  if (prototype === null || Object.getPrototypeOf(prototype) === null) return undefined
+  return `[${prototype.constructor.name || 'instance'}]`
+}
 
 function failure(error: unknown, credentials: boolean) {
   if (credentials) return error instanceof Error ? error.name : typeof error
@@ -99,6 +106,7 @@ export function summary(value: unknown) {
     const text = JSON.stringify(value, (key, item: unknown) => {
       if (budget <= 0) return undefined
       if (key && SECRET.test(key)) item = '[redacted]'
+      item = instanceName(item) ?? item
       if (typeof item === 'string' && item.length > budget) item = item.slice(0, budget)
       budget -= key.length + (item && typeof item === 'object' ? 2 : String(item).length)
       return item
