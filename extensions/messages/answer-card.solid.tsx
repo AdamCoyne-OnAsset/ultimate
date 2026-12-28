@@ -17,7 +17,6 @@ import {
   useDocOf,
   useUiState,
   useViewport,
-  writerNow,
   writingAs,
 } from '@/sdk/solid'
 import { deadline } from '../../lib/timers.shared.ts'
@@ -26,7 +25,7 @@ import { answerable, canReopen, openQuestion } from '../../lib/message-state.sha
 import { QuestionItem } from './question.solid.tsx'
 import { AnswerAction, DismissAction, MessagesDoc } from './refs.ts'
 import type { Message, Reply } from './refs.ts'
-import { ANSWER_UNDO_WINDOW_MS, SendButton } from './send-button.solid.tsx'
+import { SendButton } from './send-button.solid.tsx'
 import type { Phase } from './send-button.solid.tsx'
 import {
   answered,
@@ -42,6 +41,9 @@ import {
 import type { CardState, Draft } from './card-state.web.ts'
 
 const CHECK_LANDING_BEFORE_ADVANCE_MS = 320
+const DOUBLE_PRESS_MS = 500
+
+let secondPressWouldAnswerNextCard = false
 
 const caretAtEdge = (field: HTMLTextAreaElement, edge: 'start' | 'end') =>
   field.selectionStart === field.selectionEnd &&
@@ -155,7 +157,6 @@ function AnswerCard(props: CardProps & { id: number }) {
   let root!: HTMLDivElement
   let noteField: HTMLTextAreaElement | undefined
   let advance: Cancel | undefined
-  let waiting: { cancel: Cancel; fire: () => void } | undefined
   let committed = false
   const [phase, setPhase] = createSignal<Phase>('answering')
   const [uploads, setUploads] = createSignal<Record<string, boolean>>({})
@@ -223,55 +224,38 @@ function AnswerCard(props: CardProps & { id: number }) {
     if (question.kind !== 'multi' && click && !choice.custom && index < questions().length - 1)
       advance = deadline(CHECK_LANDING_BEFORE_ADVANCE_MS, go.bind(null, index + 1, true))
   }
-  const unlock = () => {
-    committed = false
-    setHeldDraft(undefined)
-    setPhase('answering')
-  }
-  const undo = () => {
-    if (!waiting) return
-    waiting.cancel()
-    waiting = undefined
-    unlock()
-  }
-  const flushAnswer = () => {
-    waiting?.cancel()
-    waiting?.fire()
-  }
-  const send = (immediately = false, source?: string) => {
+  const send = () => {
     const extra = note().trim()
     const answers = ready()
     if ((!answers.length && !extra) || committed || busy() || uploading()) return
+    if (secondPressWouldAnswerNextCard) return
     const reply = answerRequest()
     committed = true
+    secondPressWouldAnswerNextCard = true
+    deadline(DOUBLE_PRESS_MS, () => {
+      secondPressWouldAnswerNextCard = false
+    })
     advance?.()
     setHeldDraft({ drafts: drafts(), note: note() })
+    setPhase('sending')
+    setError(undefined)
     const answer = { answers, ...(extra ? { note: extra } : {}) }
     const outlivesPage =
       new TextEncoder().encode(JSON.stringify(answer)).byteLength <= KEEPALIVE_BYTES
-    const fire = () => {
-      waiting = undefined
-      setPhase('sending')
-      setError(undefined)
-      writingAs(source, () => reply(answer, outlivesPage)).then(
-        () => setPhase('sent'),
-        (failure: unknown) => {
-          unlock()
-          setError(errorMessage(failure))
-        },
-      )
-    }
-    if (immediately) fire()
-    else {
-      waiting = { cancel: deadline(ANSWER_UNDO_WINDOW_MS, fire), fire }
-      setPhase('undo')
-    }
+    reply(answer, outlivesPage).then(
+      () => setPhase('sent'),
+      (failure: unknown) => {
+        committed = false
+        setHeldDraft(undefined)
+        setPhase('answering')
+        setError(errorMessage(failure))
+      },
+    )
   }
   const enter = () => {
-    if (phase() === 'undo') return flushAnswer()
-    if (locked()) return
+    if (locked() || secondPressWouldAnswerNextCard) return
     if (beforeLast()) go(current() + 1)
-    else send(false, writerNow())
+    else send()
   }
   const fieldKey = (event: KeyboardEvent & { currentTarget: HTMLTextAreaElement }) => {
     const leavesField =
@@ -301,7 +285,6 @@ function AnswerCard(props: CardProps & { id: number }) {
     )
   }
   const answering = () => keyed() && !locked() && reachable()
-  const undoing = () => keyed() && phase() === 'undo' && reachable()
   const shownQuestion = () => questions()[current()]
   const choiceKeys = createMemo(() => {
     const shown = keyed() && !locked() ? shownQuestion() : undefined
@@ -326,32 +309,12 @@ function AnswerCard(props: CardProps & { id: number }) {
     )
     return () => off.forEach((release) => release())
   })
-  const named =
-    (when: () => boolean, description: string, allowInInput = false) =>
-    () => ({
-      when,
-      allowInInput,
-      description: `${description} on message ${props.id}`,
-    })
-  useShortcut('u', undo, named(undoing, 'Undo the answer'))
-  const inComposerOrPage = () => {
-    const focused = document.activeElement
-    const typing =
-      focused instanceof HTMLElement &&
-      (focused.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(focused.tagName))
-    return !typing || !!focused.closest('[data-composer-target="conversation"]')
-  }
-  useShortcut(
-    'escape',
-    undo,
-    named(() => undoing() && inComposerOrPage(), 'Undo the answer', true),
-  )
-  useShortcut(
-    'enter',
-    () => (phase() === 'undo' ? flushAnswer() : enter()),
-    named(() => undoing() || answering(), 'Next or send'),
-  )
-  useShortcut('shift+enter', () => send(true), named(answering, 'Send now'))
+  const named = (when: () => boolean, description: string) => () => ({
+    when,
+    description: `${description} on message ${props.id}`,
+  })
+  useShortcut('enter', enter, named(answering, 'Next or send'))
+  useShortcut('shift+enter', send, named(answering, 'Send now'))
   useShortcut('arrowdown', () => go(current() + 1), named(answering, 'Next question'))
   useShortcut('arrowup', () => go(current() - 1), named(answering, 'Previous question'))
   useShortcut('/', () => noteField?.focus(), named(answering, 'Write a note'))
@@ -364,14 +327,7 @@ function AnswerCard(props: CardProps & { id: number }) {
     },
     named(() => answering() && !!shownQuestion() && !!word(current()), 'Clear the answer'),
   )
-  onSettled(() => {
-    window.addEventListener('pagehide', flushAnswer)
-    return () => {
-      window.removeEventListener('pagehide', flushAnswer)
-      advance?.()
-      flushAnswer()
-    }
-  })
+  onSettled(() => () => advance?.())
 
   const shownKeys = () => {
     const shown = questions()[current()]
@@ -466,7 +422,7 @@ function AnswerCard(props: CardProps & { id: number }) {
               event.currentTarget.blur()
               return true
             }}
-            onSubmit={() => Promise.resolve(send(false, writerNow()))}
+            onSubmit={() => Promise.resolve(send())}
             onUploading={uploadingIn('note')}
             onValue={(value) => change((old) => ({ ...old, note: value }), true)}
             placeholder="Add a note…"
@@ -479,16 +435,6 @@ function AnswerCard(props: CardProps & { id: number }) {
           />
         </div>
         <div class="flex flex-wrap items-center gap-2 px-3 pt-2 pb-2.5">
-          <Show when={hints() && phase() === 'undo'}>
-            <span class="flex items-center gap-x-2.5 font-mono text-[0.625rem] text-muted-foreground/80 max-md:hidden">
-              <span class="flex items-center gap-1">
-                <Key>esc</Key> undo
-              </span>
-              <span class="flex items-center gap-1">
-                <Key>↵</Key> send now
-              </span>
-            </span>
-          </Show>
           <Show when={hints() && !locked()}>
             <span class="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-[0.625rem] text-muted-foreground/80 max-md:hidden">
               <Show when={shownKeys().length}>
@@ -533,9 +479,7 @@ function AnswerCard(props: CardProps & { id: number }) {
               phase={phase()}
               disabled={(!locked() && !ready().length && !note().trim()) || busy() || uploading()}
               label={sendLabel()}
-              onSend={(source) => send(false, source)}
-              onSendNow={() => send(true)}
-              onUndo={undo}
+              onSend={send}
             />
           </span>
           {alert()}
